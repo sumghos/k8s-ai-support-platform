@@ -25,12 +25,14 @@ introducing an LLM.
 
 ## Current technology stack
 
--   **Language:** Python 3.12
+-   **Language:** Python 3.12 (container image) / Python 3.9+ (local development)
 -   **API:** FastAPI, Uvicorn
+-   **Logging:** Python `logging` (`stdout` logger + FastAPI HTTP request middleware)
+-   **Testing:** pytest, FastAPI TestClient (`httpx`)
 -   **Containerization:** Docker
 -   **Kubernetes development cluster:** Minikube
 -   **Kubernetes client:** Kubernetes Python SDK
--   **API testing:** FastAPI Swagger UI
+-   **API testing:** FastAPI Swagger UI, pytest
 -   **Source control:** Git and GitHub
 
 ## Architecture
@@ -72,10 +74,19 @@ k8s-ai-support-platform/
 │   ├── app/
 │   │   ├── __init__.py
 │   │   ├── main.py
+│   │   ├── k8s_client.py
 │   │   ├── k8s_service.py
 │   │   ├── k8s_tools.py
 │   │   ├── diagnostics.py
-│   │   └── diagnostic_rules.py
+│   │   ├── diagnostic_rules.py
+│   │   └── logger.py
+│   ├── tests/
+│   │   ├── __init__.py
+│   │   ├── test_api.py
+│   │   ├── test_api_errors.py
+│   │   ├── test_api_integration.py
+│   │   ├── test_diagnostics.py
+│   │   └── test_k8s_service.py
 │   ├── requirements.txt
 │   ├── Dockerfile
 │   └── .dockerignore
@@ -92,8 +103,10 @@ k8s-ai-support-platform/
 │   ├── backend-deployment.yaml
 │   ├── backend-service.yaml
 │   ├── frontend-deployment.yaml
-│   └── frontend-service.yaml
-└── README.md
+│   ├── frontend-service.yaml
+│   └── ingress.yaml
+├── Project architecture.md
+└── Readme.md
 ```
 
 Some files in this tree were introduced during the day-by-day plan.
@@ -135,8 +148,8 @@ the code.
 
   GET                     `/api/k8s/pods/{pod_name}/full-diagnosis`   Combine pod details,
                                                                       diagnosis, logs,
-                                                                      events, and (when
-                                                                      integrated) rule-based
+                                                                      events, and
+                                                                      rule-based
                                                                       findings
   -------------------------------------------------------------------------------------------
 
@@ -188,6 +201,36 @@ The Kubernetes Python client must load the kubeconfig when running
 locally, for example with `config.load_kube_config()`, before creating
 API clients. This lets the client use the configured Minikube context
 instead of defaulting to `localhost:80`.
+
+### Logging
+
+Application logs are written to `stdout` via `backend/app/logger.py`
+(`k8s-ai-platform` logger at `INFO` level, formatted as
+`timestamp | level | logger | message`).
+
+-   **HTTP request logging:** `log_requests` middleware in
+    `backend/app/main.py` logs incoming requests (`METHOD /path`),
+    completed responses with status code and duration in seconds, and
+    unhandled request exceptions.
+-   **Diagnostic workflow logging:** `DiagnosticOrchestrator` in
+    `backend/app/diagnostics.py` logs each diagnostic stage (`get_pod`,
+    `diagnose_pod`, `get_pod_logs`, `list_events`, and `rules.analyze`)
+    plus any caught step errors.
+
+## Run backend tests
+
+The backend includes a `pytest` suite under `backend/tests/` covering
+basic API health routes, error handling, mocked integration routes,
+diagnostic rules, and `KubernetesService` initialization/calls:
+
+``` powershell
+cd backend
+.\venv\Scripts\python.exe -m pytest -v
+```
+
+> If you created your virtual environment at `.venv`, run
+> `.\.venv\Scripts\python.exe -m pytest -v` instead. All 14 tests mock
+> Kubernetes API calls and can run without an active cluster.
 
 ## Build and load container images
 
@@ -260,18 +303,26 @@ This is the learning sequence, not a claim that every item is complete.
 -   [x] Containerization with Docker (image build should be verified
     locally)
 -   [x] Initial Kubernetes manifests for namespace, configuration,
-    deployment, and service
+    deployment, and service (plus `ingress.yaml`)
 -   [x] Health/readiness endpoints and deployment probe concepts
 -   [x] Frontend starter and frontend Kubernetes manifests
 -   [x] Kubernetes Python SDK connection work
 -   [x] Reusable Kubernetes service/tool-layer design
+-   [x] Integrate and unit-test rule-based findings and recommendations
+    (`DiagnosticRules` + `tests/test_diagnostics.py`)
+-   [x] Automated backend API and service unit/integration test suite
+    (`pytest` + `TestClient` in `backend/tests/`)
+-   [x] Application and HTTP request logging (`backend/app/logger.py`,
+    FastAPI middleware in `main.py`, and `DiagnosticOrchestrator` in
+    `diagnostics.py`)
 -   [ ] Verify pod listing, pod details, logs, deployments, and events
-    end-to-end
--   [ ] Verify combined diagnostic endpoint
--   [ ] Integrate and test rule-based findings and recommendations
--   [ ] Add tests and stronger input/error validation
--   [ ] Add previous-container log retrieval and deeper failure
-    diagnostics
+    end-to-end against a live cluster
+-   [ ] Verify combined diagnostic endpoint end-to-end (and align
+    `DiagnosticRules` input fields with `k8s_service` outputs)
+-   [ ] Complete previous-container log retrieval (fix method
+    indentation in `k8s_service.py`, expose API/orchestrator wiring)
+    and deeper failure diagnostics
+-   [ ] Add stronger input validation across endpoints
 -   [ ] Build the chatbot UI and connect it to the backend
 -   [ ] Add an LLM agent with controlled tool access
 -   [ ] Add authentication, authorization, and audit logging
