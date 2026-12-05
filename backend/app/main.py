@@ -4,6 +4,8 @@ from app.k8s_service import KubernetesService
 from app.k8s_tools import KubernetesTools
 from app.diagnostics import DiagnosticOrchestrator
 from fastapi import FastAPI, HTTPException
+from app.logger import logger
+import time
 k8s = KubernetesService()
 tools = KubernetesTools()
 diagnostics = DiagnosticOrchestrator()
@@ -134,3 +136,31 @@ def full_diagnosis(pod_name: str):
             status_code=500,
             detail="Failed to generate pod diagnosis",
         ) from exc
+
+@app.middleware("http")
+async def log_requests(request, call_next):
+    start_time = time.time()
+
+    logger.info(
+        f"Incoming request: {request.method} {request.url.path}"
+    )
+
+    try:
+        response = await call_next(request)
+
+        duration = round(time.time() - start_time, 3)
+
+        logger.info(
+            f"Request completed: {request.method} "
+            f"{request.url.path} | "
+            f"Status: {response.status_code} | "
+            f"Duration: {duration}s"
+        )
+
+        return response
+
+    except Exception:
+        logger.exception(
+            f"Request failed: {request.method} {request.url.path}"
+        )
+        raise    
