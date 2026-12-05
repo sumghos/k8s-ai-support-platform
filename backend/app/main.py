@@ -3,6 +3,7 @@ from kubernetes.client.exceptions import ApiException
 from app.k8s_service import KubernetesService
 from app.k8s_tools import KubernetesTools
 from app.diagnostics import DiagnosticOrchestrator
+from fastapi import FastAPI, HTTPException
 k8s = KubernetesService()
 tools = KubernetesTools()
 diagnostics = DiagnosticOrchestrator()
@@ -122,4 +123,14 @@ def diagnose_pod(pod_name: str):
         )    
 @app.get("/api/k8s/pods/{pod_name}/full-diagnosis")
 def full_diagnosis(pod_name: str):
-    return diagnostics.diagnose_pod(pod_name)    
+    try:
+        return diagnostics.diagnose_pod(pod_name)
+
+    except HTTPException:
+        raise
+
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to generate pod diagnosis",
+        ) from exc

@@ -157,3 +157,12 @@ class KubernetesService:
             diagnosis["containers"].append(container_info)
 
         return diagnosis
+    
+def get_previous_pod_logs(self, pod_name: str, container_name: str = None):
+    return self.core_api.read_namespaced_pod_log(
+        name=pod_name,
+        namespace=NAMESPACE,
+        container=container_name,
+        previous=True,
+        tail_lines=100,
+    )

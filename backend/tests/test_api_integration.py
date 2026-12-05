@@ -1,0 +1,57 @@
+
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+from app.main import app
+
+client = TestClient(app)
+
+
+@patch("app.main.tools.list_pods")
+def test_list_pods_api(mock_list_pods):
+    mock_list_pods.return_value = [
+        {"name": "backend-pod", "status": "Running"}
+    ]
+
+    response = client.get("/api/k8s/pods")
+
+    assert response.status_code == 200
+    mock_list_pods.assert_called_once()
+
+
+@patch("app.main.tools.get_pod")
+def test_get_pod_api(mock_get_pod):
+    mock_get_pod.return_value = {
+        "name": "backend-pod",
+        "phase": "Running",
+    }
+
+    response = client.get("/api/k8s/pods/backend-pod")
+
+    assert response.status_code == 200
+    mock_get_pod.assert_called_once_with("backend-pod")
+
+
+@patch("app.main.diagnostics.diagnose_pod")
+def test_full_diagnosis_api(mock_diagnose):
+    mock_diagnose.return_value = {
+        "pod": "backend-pod",
+        "pod_details": {"phase": "Running"},
+        "diagnosis": {"issues": []},
+        "logs": "Application started",
+        "events": [],
+        "errors": [],
+        "analysis": {
+            "overall_status": "healthy",
+            "finding_count": 0,
+            "findings": [],
+        },
+    }
+
+    response = client.get(
+        "/api/k8s/pods/backend-pod/full-diagnosis"
+    )
+
+    assert response.status_code == 200
+    assert response.json()["pod"] == "backend-pod"
+    mock_diagnose.assert_called_once_with("backend-pod")

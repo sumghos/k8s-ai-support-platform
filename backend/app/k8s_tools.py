@@ -25,3 +25,9 @@ class KubernetesTools:
 
     def diagnose_pod(self, pod_name: str):
         return self.k8s.diagnose_pod(pod_name)
+    def get_previous_pod_logs(
+    self, pod_name: str, container_name: str = None
+    ):
+        return self.k8s.get_previous_pod_logs(
+            pod_name, container_name
+        )

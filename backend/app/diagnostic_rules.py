@@ -1,10 +1,11 @@
 
 class DiagnosticRules:
-    """Convert Kubernetes observations into actionable findings."""
 
-    def analyze(self, pod_name, pod_details, diagnosis, events):
+    def analyze(self, pod_name, pod_details, diagnosis=None, events=None):
         findings = []
-        phase = (pod_details or {}).get("status", "Unknown")
+
+        diagnosis = diagnosis or {}
+        events = events or []
 
         def add_finding(code, severity, message, evidence, recommendation):
             findings.append({
@@ -15,126 +16,136 @@ class DiagnosticRules:
                 "recommendation": recommendation,
             })
 
-        # Rule 1: Pod is not running
+        # 1. Check pod phase
+        phase = pod_details.get("phase")
+
         if phase == "Pending":
             add_finding(
                 "POD_PENDING",
                 "warning",
-                "The pod has not reached the Running phase.",
+                f"Pod {pod_name} is pending.",
                 f"Pod phase: {phase}",
-                "Inspect pod events and scheduling details "
-                "to identify why the pod is pending.",
+                "Check scheduling events, resource requests, and node availability."
             )
 
         elif phase == "Failed":
             add_finding(
                 "POD_FAILED",
                 "critical",
-                "The pod has entered the Failed phase.",
+                f"Pod {pod_name} has failed.",
                 f"Pod phase: {phase}",
-                "Inspect container termination details and "
-                "pod events to determine the failure cause.",
+                "Inspect pod events and container logs to identify the failure."
             )
 
-        # Rule 2: Inspect container states and restart counts
-        for container in (diagnosis or {}).get("containers", []):
+        # 2. Check container health
+        containers = pod_details.get("containers", [])
+
+        for container in containers:
             name = container.get("name", "unknown")
+            ready = container.get("ready", True)
+            restart_count = container.get("restart_count", 0)
             state = container.get("state")
-            reason = container.get("reason")
-            restarts = container.get("restart_count", 0)
 
-            if reason == "CrashLoopBackOff":
-                add_finding(
-                    "CRASH_LOOP_BACK_OFF",
-                    "critical",
-                    f"Container {name} repeatedly fails to start.",
-                    f"Container state reason: {reason}",
-                    "Inspect previous container logs, exit codes, "
-                    "application configuration, and resource limits.",
-                )
+            # Check waiting state
+            if state == "waiting":
+                reason = container.get("reason")
 
-            elif reason in ("ImagePullBackOff", "ErrImagePull"):
-                add_finding(
-                    "IMAGE_PULL_FAILURE",
-                    "critical",
-                    f"Container {name} cannot pull its image.",
-                    f"Container state reason: {reason}",
-                    "Verify the image name and tag, image availability, "
-                    "registry access, and image pull credentials.",
-                )
+                if reason == "CrashLoopBackOff":
+                    add_finding(
+                        "CONTAINER_CRASH_LOOP",
+                        "critical",
+                        f"Container {name} is in CrashLoopBackOff.",
+                        f"Waiting reason: {reason}",
+                        "Inspect container logs and application startup configuration."
+                    )
 
-            elif state == "Waiting" and reason not in (
-                None, "ContainerCreating"
-            ):
-                add_finding(
-                    "CONTAINER_WAITING",
-                    "warning",
-                    f"Container {name} is waiting to start.",
-                    f"Waiting reason: {reason}",
-                    "Inspect pod events for the specific reason "
-                    "the container cannot start.",
-                )
+                elif reason == "ImagePullBackOff":
+                    add_finding(
+                        "IMAGE_PULL_BACKOFF",
+                        "warning",
+                        f"Container {name} cannot pull its image.",
+                        f"Waiting reason: {reason}",
+                        "Verify image name, tag, registry access, and image pull secrets."
+                    )
 
-            if restarts >= 3:
+            # Check restart count
+            if restart_count > 3:
                 add_finding(
-                    "REPEATED_RESTARTS",
+                    "CONTAINER_RESTARTS",
                     "warning",
                     f"Container {name} has restarted repeatedly.",
-                    f"Restart count: {restarts}",
-                    "Inspect current and previous container logs, "
-                    "exit codes, and probe failures.",
+                    f"Restart count: {restart_count}",
+                    "Inspect container logs and previous termination details."
                 )
 
-            if container.get("ready") is False:
+            # Check readiness
+            if not ready and state != "waiting":
                 add_finding(
                     "CONTAINER_NOT_READY",
                     "warning",
                     f"Container {name} is not ready.",
-                    "Container readiness is false.",
-                    "Check readiness probe configuration and "
-                    "application health.",
+                    f"Container ready status: {ready}",
+                    "Check readiness probes and application health."
                 )
 
-        # Rule 3: Match warning events to this pod
-        pod_events = [
-            event for event in (events or [])
-            if event.get("object") == pod_name
-        ]
+            # Check previous container termination
+            last_termination = container.get("last_termination") or {}
 
-        for event in pod_events:
-            if event.get("type") == "Warning":
+            last_reason = last_termination.get("reason")
+            exit_code = last_termination.get("exit_code")
+
+            if last_reason == "OOMKilled":
+                add_finding(
+                    "CONTAINER_OOM_KILLED",
+                    "critical",
+                    f"Container {name} was terminated due to an out-of-memory event.",
+                    f"Last termination reason: {last_reason}",
+                    "Inspect memory usage, container memory limits, and application memory consumption."
+                )
+
+            elif exit_code is not None and exit_code != 0:
+                add_finding(
+                    "CONTAINER_NONZERO_EXIT",
+                    "warning",
+                    f"Container {name} terminated with a non-zero exit code.",
+                    f"Last exit code: {exit_code}; reason: {last_reason}",
+                    "Inspect previous container logs and application errors."
+                )
+
+        # 3. Check warning events
+        for event in events:
+            if isinstance(event, dict):
+                event_type = event.get("type")
+                reason = event.get("reason", "Unknown")
+                message = event.get("message", "")
+
+            else:
+                event_type = getattr(event, "type", None)
+                reason = getattr(event, "reason", "Unknown")
+                message = getattr(event, "message", "")
+
+            if event_type == "Warning":
                 add_finding(
                     "KUBERNETES_WARNING_EVENT",
                     "warning",
-                    event.get("reason") or "Kubernetes warning event",
-                    event.get("message") or "No event message available.",
-                    "Investigate the event message and related "
-                    "container or scheduling configuration.",
+                    f"Kubernetes warning event: {reason}",
+                    message,
+                    "Inspect the event details and resolve the underlying Kubernetes issue."
                 )
 
-        if not findings:
-            add_finding(
-                "NO_KNOWN_ISSUES",
-                "info",
-                "No known issues were detected by the current rules.",
-                f"Pod phase: {phase}",
-                "Continue monitoring the pod. This result does not "
-                "guarantee that the application is error-free.",
-            )
+        # 4. Determine overall status
+        if any(f["severity"] == "critical" for f in findings):
+            overall_status = "critical"
+
+        elif findings:
+            overall_status = "warning"
+
+        else:
+            overall_status = "healthy"
 
         return {
             "pod": pod_name,
-            "overall_status": self._overall_status(findings),
+            "overall_status": overall_status,
             "finding_count": len(findings),
             "findings": findings,
         }
-
-    @staticmethod
-    def _overall_status(findings):
-        severities = {item["severity"] for item in findings}
-
-        if "critical" in severities:
-            return "critical"
-        if "warning" in severities:
-            return "warning"
-        return "healthy"
