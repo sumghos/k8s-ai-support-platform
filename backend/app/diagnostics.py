@@ -2,14 +2,22 @@
 from app.k8s_tools import KubernetesTools
 from app.diagnostic_rules import DiagnosticRules
 from app.logger import logger
+from app.resource_analyzer import ResourceAnalyzer
+from app.diagnostic_summary import DiagnosticSummary
+from app.severity_engine import SeverityEngine
 
 
 class DiagnosticOrchestrator:
+
     def __init__(self):
         self.tools = KubernetesTools()
         self.rules = DiagnosticRules()
+        self.resource_analyzer = ResourceAnalyzer()
+        self.summary = DiagnosticSummary()
+        self.severity_engine = SeverityEngine()
 
     def diagnose_pod(self, pod_name: str):
+
         logger.info("Starting diagnosis for pod: %s", pod_name)
 
         result = {
@@ -19,15 +27,25 @@ class DiagnosticOrchestrator:
             "logs": None,
             "events": [],
             "errors": [],
+            "analysis": None,
+            "resource_metrics": None,
+            "resource_analysis": None,
         }
 
         # 1. Retrieve pod details
         try:
             result["pod_details"] = self.tools.get_pod(pod_name)
-            logger.info("Successfully retrieved details for pod: %s", pod_name)
+
+            logger.info(
+                "Successfully retrieved details for pod: %s",
+                pod_name,
+            )
 
         except Exception as exc:
-            logger.exception("Failed to retrieve pod details: %s", pod_name)
+            logger.exception(
+                "Failed to retrieve pod details: %s",
+                pod_name,
+            )
 
             result["errors"].append({
                 "operation": "get_pod",
@@ -39,10 +57,17 @@ class DiagnosticOrchestrator:
         # 2. Analyze container health
         try:
             result["diagnosis"] = self.tools.diagnose_pod(pod_name)
-            logger.info("Container health analysis completed: %s", pod_name)
+
+            logger.info(
+                "Container health analysis completed: %s",
+                pod_name,
+            )
 
         except Exception as exc:
-            logger.exception("Container health analysis failed: %s", pod_name)
+            logger.exception(
+                "Container health analysis failed: %s",
+                pod_name,
+            )
 
             result["errors"].append({
                 "operation": "diagnose_pod",
@@ -52,10 +77,17 @@ class DiagnosticOrchestrator:
         # 3. Retrieve recent logs
         try:
             result["logs"] = self.tools.get_pod_logs(pod_name)
-            logger.info("Successfully retrieved logs for pod: %s", pod_name)
+
+            logger.info(
+                "Successfully retrieved logs for pod: %s",
+                pod_name,
+            )
 
         except Exception as exc:
-            logger.exception("Failed to retrieve logs for pod: %s", pod_name)
+            logger.exception(
+                "Failed to retrieve logs for pod: %s",
+                pod_name,
+            )
 
             result["errors"].append({
                 "operation": "get_pod_logs",
@@ -65,6 +97,7 @@ class DiagnosticOrchestrator:
         # 4. Retrieve namespace events
         try:
             result["events"] = self.tools.list_events()
+
             logger.info("Successfully retrieved namespace events")
 
         except Exception as exc:
@@ -75,7 +108,7 @@ class DiagnosticOrchestrator:
                 "message": str(exc),
             })
 
-        # 5. Generate diagnostic analysis
+        # 5. Generate pod health analysis
         if result["pod_details"] is not None:
             try:
                 result["analysis"] = self.rules.analyze(
@@ -85,24 +118,113 @@ class DiagnosticOrchestrator:
                     events=result["events"],
                 )
 
-                logger.info("Diagnostic analysis completed for pod: %s", pod_name)
+                logger.info(
+                    "Diagnostic analysis completed for pod: %s",
+                    pod_name,
+                )
 
             except Exception as exc:
-                logger.exception("Diagnostic rules failed for pod: %s", pod_name)
+                logger.exception(
+                    "Diagnostic rules failed for pod: %s",
+                    pod_name,
+                )
 
-                result["analysis"] = None
                 result["errors"].append({
                     "operation": "analyze",
                     "message": str(exc),
                 })
 
-        else:
-            result["analysis"] = None
+        # 6. Retrieve resource metrics
+        try:
+            result["resource_metrics"] = self.tools.get_pod_metrics(
+                pod_name
+            )
+
+            logger.info(
+                "Successfully retrieved resource metrics for pod: %s",
+                pod_name,
+            )
+
+        except Exception as exc:
+            logger.exception(
+                "Failed to retrieve resource metrics for pod: %s",
+                pod_name,
+            )
+
+            result["errors"].append({
+                "operation": "get_pod_metrics",
+                "message": str(exc),
+            })
+
+        # 7. Analyze CPU and memory consumption
+        if result["resource_metrics"] is not None:
+            try:
+                result["resource_analysis"] = (
+                    self.resource_analyzer.analyze(
+                        result["resource_metrics"]
+                    )
+                )
+
+                logger.info(
+                    "Resource analysis completed for pod: %s",
+                    pod_name,
+                )
+
+            except Exception as exc:
+                logger.exception(
+                    "Resource analysis failed for pod: %s",
+                    pod_name,
+                )
+
+                result["errors"].append({
+                    "operation": "resource_analysis",
+                    "message": str(exc),
+                })
 
         logger.info(
             "Diagnosis completed for pod: %s | Errors: %d",
             pod_name,
             len(result["errors"]),
         )
+        # 8. Generate unified diagnostic summary
+        try:
+            result["summary"] = self.summary.generate(result)
+
+            logger.info(
+                "Diagnostic summary generated for pod: %s",
+                pod_name,
+            )
+
+        except Exception as exc:
+            logger.exception(
+                "Failed to generate diagnostic summary for pod: %s",
+                pod_name,
+            )
+
+            result["errors"].append({
+                "operation": "generate_summary",
+                "message": str(exc),
+            })
+
+        logger.info(
+            "Diagnosis completed for pod: %s | Errors: %d",
+            pod_name,
+            len(result["errors"]),
+        )
+        # 9. Classify diagnostic severity
+        try:
+            result["severity"] = self.severity_engine.classify(result)
+
+        except Exception as exc:
+            logger.exception(
+                "Severity classification failed for pod: %s",
+                pod_name,
+            )
+
+            result["errors"].append({
+                "operation": "severity_classification",
+                "message": str(exc),
+            })
 
         return result
+    
