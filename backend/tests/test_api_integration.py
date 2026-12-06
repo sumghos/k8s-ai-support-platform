@@ -55,3 +55,19 @@ def test_full_diagnosis_api(mock_diagnose):
     assert response.status_code == 200
     assert response.json()["pod"] == "backend-pod"
     mock_diagnose.assert_called_once_with("backend-pod")
+
+
+@patch("app.main.tools.get_pod_metrics")
+def test_pod_metrics_api(mock_get_pod_metrics):
+    mock_get_pod_metrics.return_value = {
+        "pod": "backend-pod",
+        "containers": [
+            {"name": "backend", "cpu": "15m", "memory": "48Mi"}
+        ],
+    }
+
+    response = client.get("/api/k8s/pods/backend-pod/metrics")
+
+    assert response.status_code == 200
+    assert response.json() == mock_get_pod_metrics.return_value
+    mock_get_pod_metrics.assert_called_once_with("backend-pod")

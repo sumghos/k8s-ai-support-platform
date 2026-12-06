@@ -49,3 +49,40 @@ def test_list_pods_calls_kubernetes_api(
     assert result == [
         {"name": "backend-123", "status": "Running", "node": "minikube"}
     ]
+
+
+@patch("app.k8s_service.client.CustomObjectsApi")
+@patch("app.k8s_service.client.AppsV1Api")
+@patch("app.k8s_service.client.CoreV1Api")
+@patch("app.k8s_service.config.load_kube_config")
+def test_get_pod_metrics_calls_custom_objects_api(
+    mock_config,
+    mock_core_api,
+    mock_apps_api,
+    mock_custom_api,
+):
+    service = KubernetesService()
+    service.custom_api.get_namespaced_custom_object.return_value = {
+        "containers": [
+            {
+                "name": "backend",
+                "usage": {"cpu": "25m", "memory": "64Mi"},
+            }
+        ]
+    }
+
+    result = service.get_pod_metrics("backend-123")
+
+    service.custom_api.get_namespaced_custom_object.assert_called_once_with(
+        group="metrics.k8s.io",
+        version="v1beta1",
+        namespace=NAMESPACE,
+        plural="pods",
+        name="backend-123",
+    )
+    assert result == {
+        "pod": "backend-123",
+        "containers": [
+            {"name": "backend", "cpu": "25m", "memory": "64Mi"}
+        ],
+    }

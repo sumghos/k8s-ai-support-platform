@@ -27,7 +27,8 @@ introducing an LLM.
 
 -   **Language:** Python 3.12 (container image) / Python 3.9+ (local development)
 -   **API:** FastAPI, Uvicorn
--   **Logging:** Python `logging` (`stdout` logger + FastAPI HTTP request middleware)
+-   **Logging:** Python `logging` (console + rotating file logger and
+    FastAPI HTTP request middleware)
 -   **Testing:** pytest, FastAPI TestClient (`httpx`)
 -   **Containerization:** Docker
 -   **Kubernetes development cluster:** Minikube
@@ -151,10 +152,16 @@ the code.
                                                                       events, and
                                                                       rule-based
                                                                       findings
+
+  GET                     `/api/k8s/pods/{pod_name}/metrics`          Retrieve container
+                                                                      CPU and memory usage
+                                                                      via `metrics.k8s.io`
   -------------------------------------------------------------------------------------------
 
 The namespace used in the current examples is `k8s-ai-platform`. Verify
 that `NAMESPACE` in the backend matches your Kubernetes namespace.
+For `/api/k8s/pods/{pod_name}/metrics` against Minikube, ensure the
+`metrics-server` addon is enabled (`minikube addons enable metrics-server`).
 
 ## Prerequisites
 
@@ -204,9 +211,10 @@ instead of defaulting to `localhost:80`.
 
 ### Logging
 
-Application logs are written to `stdout` via `backend/app/logger.py`
-(`k8s-ai-platform` logger at `INFO` level, formatted as
-`timestamp | level | logger | message`).
+Application logs are written to both the console and a rotating log
+file (`logs/application.log`, 5 MB max size, 5 backups) via
+`backend/app/logger.py` (`k8s-ai-platform` logger at `INFO` level,
+formatted as `timestamp | level | logger | message`).
 
 -   **HTTP request logging:** `log_requests` middleware in
     `backend/app/main.py` logs incoming requests (`METHOD /path`),
@@ -229,7 +237,7 @@ cd backend
 ```
 
 > If you created your virtual environment at `.venv`, run
-> `.\.venv\Scripts\python.exe -m pytest -v` instead. All 14 tests mock
+> `.\.venv\Scripts\python.exe -m pytest -v` instead. All 17 tests mock
 > Kubernetes API calls and can run without an active cluster.
 
 ## Build and load container images
@@ -315,13 +323,15 @@ This is the learning sequence, not a claim that every item is complete.
 -   [x] Application and HTTP request logging (`backend/app/logger.py`,
     FastAPI middleware in `main.py`, and `DiagnosticOrchestrator` in
     `diagnostics.py`)
--   [ ] Verify pod listing, pod details, logs, deployments, and events
-    end-to-end against a live cluster
+-   [x] Pod CPU/memory metrics endpoint
+    (`/api/k8s/pods/{pod_name}/metrics` via `CustomObjectsApi`)
+-   [ ] Verify pod listing, pod details, logs, deployments, events, and
+    metrics end-to-end against a live cluster
 -   [ ] Verify combined diagnostic endpoint end-to-end (and align
     `DiagnosticRules` input fields with `k8s_service` outputs)
--   [ ] Complete previous-container log retrieval (fix method
-    indentation in `k8s_service.py`, expose API/orchestrator wiring)
-    and deeper failure diagnostics
+-   [ ] Complete previous-container log retrieval (expose
+    API/orchestrator wiring for `get_previous_pod_logs`) and deeper
+    failure diagnostics
 -   [ ] Add stronger input validation across endpoints
 -   [ ] Build the chatbot UI and connect it to the backend
 -   [ ] Add an LLM agent with controlled tool access

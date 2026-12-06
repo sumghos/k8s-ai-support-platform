@@ -3,7 +3,6 @@ from kubernetes.client.exceptions import ApiException
 from app.k8s_service import KubernetesService
 from app.k8s_tools import KubernetesTools
 from app.diagnostics import DiagnosticOrchestrator
-from fastapi import FastAPI, HTTPException
 from app.logger import logger
 import time
 k8s = KubernetesService()
@@ -164,3 +163,23 @@ async def log_requests(request, call_next):
             f"Request failed: {request.method} {request.url.path}"
         )
         raise    
+
+@app.get("/api/k8s/pods/{pod_name}/metrics")
+def get_pod_metrics(pod_name: str):
+    try:
+        return tools.get_pod_metrics(pod_name)
+
+    except ApiException as e:
+        logger.warning("Pod metrics API error for %s: %s", pod_name, e.reason)
+        raise HTTPException(
+            status_code=e.status or 500,
+            detail=e.reason,
+        )
+
+    except Exception as exc:
+        logger.exception("Pod metrics API failed for %s", pod_name)
+
+        raise HTTPException(
+            status_code=500,
+            detail=str(exc),
+        ) from exc

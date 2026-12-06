@@ -43,3 +43,7 @@ docker-compose.override.yml
 *.pem
 *.key
 *.crt
+
+# Application logs
+backend/logs/
+*.log

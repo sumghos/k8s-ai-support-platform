@@ -31,3 +31,5 @@ class KubernetesTools:
         return self.k8s.get_previous_pod_logs(
             pod_name, container_name
         )
+    def get_pod_metrics(self, pod_name: str):
+        return self.k8s.get_pod_metrics(pod_name)

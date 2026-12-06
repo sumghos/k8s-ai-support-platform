@@ -12,6 +12,7 @@ class KubernetesService:
 
         self.core_api = client.CoreV1Api()
         self.apps_api = client.AppsV1Api()
+        self.custom_api = client.CustomObjectsApi()
 
     def list_pods(self):
         pods = self.core_api.list_namespaced_pod(
@@ -157,12 +158,37 @@ class KubernetesService:
             diagnosis["containers"].append(container_info)
 
         return diagnosis
-    
-def get_previous_pod_logs(self, pod_name: str, container_name: str = None):
-    return self.core_api.read_namespaced_pod_log(
-        name=pod_name,
-        namespace=NAMESPACE,
-        container=container_name,
-        previous=True,
-        tail_lines=100,
-    )
+
+    def get_previous_pod_logs(self, pod_name: str, container_name: str = None):
+        return self.core_api.read_namespaced_pod_log(
+            name=pod_name,
+            namespace=NAMESPACE,
+            container=container_name,
+            previous=True,
+            tail_lines=100,
+        )
+
+    def get_pod_metrics(self, pod_name: str):
+        metrics = self.custom_api.get_namespaced_custom_object(
+            group="metrics.k8s.io",
+            version="v1beta1",
+            namespace=NAMESPACE,
+            plural="pods",
+            name=pod_name,
+        )
+
+        containers = []
+
+        for container in metrics.get("containers", []):
+            usage = container.get("usage", {})
+
+            containers.append({
+                "name": container.get("name"),
+                "cpu": usage.get("cpu"),
+                "memory": usage.get("memory"),
+            })
+
+        return {
+            "pod": pod_name,
+            "containers": containers,
+        }

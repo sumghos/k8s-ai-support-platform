@@ -49,3 +49,16 @@ def test_diagnostic_failure(mock_diagnose):
     )
 
     mock_diagnose.assert_called_once_with("backend-pod")
+
+
+@patch("app.main.tools.get_pod_metrics")
+def test_pod_metrics_not_found(mock_get_pod_metrics):
+    mock_get_pod_metrics.side_effect = ApiException(
+        status=404,
+        reason="Not Found",
+    )
+
+    response = client.get("/api/k8s/pods/unknown-pod/metrics")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Not Found"
