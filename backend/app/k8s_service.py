@@ -155,6 +155,13 @@ class KubernetesService:
                     f"Container {container.name} is not ready"
                 )
 
+            last_state = getattr(container, "last_state", None)
+            if last_state and getattr(last_state, "terminated", None):
+                container_info["last_termination"] = {
+                    "reason": last_state.terminated.reason,
+                    "exit_code": last_state.terminated.exit_code,
+                }
+
             diagnosis["containers"].append(container_info)
 
         return diagnosis

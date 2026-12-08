@@ -5,6 +5,7 @@ from app.logger import logger
 from app.resource_analyzer import ResourceAnalyzer
 from app.diagnostic_summary import DiagnosticSummary
 from app.severity_engine import SeverityEngine
+from app.incident_classifier import IncidentClassifier
 
 
 class DiagnosticOrchestrator:
@@ -15,6 +16,7 @@ class DiagnosticOrchestrator:
         self.resource_analyzer = ResourceAnalyzer()
         self.summary = DiagnosticSummary()
         self.severity_engine = SeverityEngine()
+        self.incident_classifier = IncidentClassifier()
 
     def diagnose_pod(self, pod_name: str):
 
@@ -30,6 +32,9 @@ class DiagnosticOrchestrator:
             "analysis": None,
             "resource_metrics": None,
             "resource_analysis": None,
+            "summary": None,
+            "severity": None,
+            "incident": None,
         }
 
         # 1. Retrieve pod details
@@ -94,11 +99,23 @@ class DiagnosticOrchestrator:
                 "message": str(exc),
             })
 
-        # 4. Retrieve namespace events
+        # 4. Retrieve namespace events (filtered to target pod)
         try:
-            result["events"] = self.tools.list_events()
+            all_events = self.tools.list_events()
+            result["events"] = [
+                event for event in all_events
+                if (
+                    event.get("object")
+                    if isinstance(event, dict)
+                    else getattr(event, "object", None)
+                ) == pod_name
+            ]
 
-            logger.info("Successfully retrieved namespace events")
+            logger.info(
+                "Successfully retrieved %d event(s) for pod: %s",
+                len(result["events"]),
+                pod_name,
+            )
 
         except Exception as exc:
             logger.exception("Failed to retrieve namespace events")
@@ -181,11 +198,6 @@ class DiagnosticOrchestrator:
                     "message": str(exc),
                 })
 
-        logger.info(
-            "Diagnosis completed for pod: %s | Errors: %d",
-            pod_name,
-            len(result["errors"]),
-        )
         # 8. Generate unified diagnostic summary
         try:
             result["summary"] = self.summary.generate(result)
@@ -206,14 +218,14 @@ class DiagnosticOrchestrator:
                 "message": str(exc),
             })
 
-        logger.info(
-            "Diagnosis completed for pod: %s | Errors: %d",
-            pod_name,
-            len(result["errors"]),
-        )
         # 9. Classify diagnostic severity
         try:
             result["severity"] = self.severity_engine.classify(result)
+
+            logger.info(
+                "Severity classification completed for pod: %s",
+                pod_name,
+            )
 
         except Exception as exc:
             logger.exception(
@@ -226,5 +238,32 @@ class DiagnosticOrchestrator:
                 "message": str(exc),
             })
 
+        # 10. Classify incident category
+        try:
+            result["incident"] = self.incident_classifier.classify(
+                result
+            )
+
+            logger.info(
+                "Incident classification completed for pod: %s",
+                pod_name,
+            )
+
+        except Exception as exc:
+            logger.exception(
+                "Incident classification failed for pod: %s",
+                pod_name,
+            )
+
+            result["errors"].append({
+                "operation": "incident_classification",
+                "message": str(exc),
+            })
+
+        logger.info(
+            "Diagnosis completed for pod: %s | Errors: %d",
+            pod_name,
+            len(result["errors"]),
+        )
+
         return result
-    

@@ -4,6 +4,7 @@ class DiagnosticRules:
     def analyze(self, pod_name, pod_details, diagnosis=None, events=None):
         findings = []
 
+        pod_details = pod_details or {}
         diagnosis = diagnosis or {}
         events = events or []
 
@@ -17,7 +18,11 @@ class DiagnosticRules:
             })
 
         # 1. Check pod phase
-        phase = pod_details.get("phase")
+        phase = (
+            pod_details.get("phase")
+            or pod_details.get("status")
+            or diagnosis.get("phase")
+        )
 
         if phase == "Pending":
             add_finding(
@@ -38,13 +43,17 @@ class DiagnosticRules:
             )
 
         # 2. Check container health
-        containers = pod_details.get("containers", [])
+        containers = (
+            diagnosis.get("containers")
+            or pod_details.get("containers")
+            or []
+        )
 
         for container in containers:
             name = container.get("name", "unknown")
             ready = container.get("ready", True)
             restart_count = container.get("restart_count", 0)
-            state = container.get("state")
+            state = (container.get("state") or "").lower()
 
             # Check waiting state
             if state == "waiting":
