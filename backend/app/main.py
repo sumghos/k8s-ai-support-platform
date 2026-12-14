@@ -1,5 +1,6 @@
 from fastapi import FastAPI, HTTPException
 from kubernetes.client.exceptions import ApiException
+from app.k8s_client import get_k8s_client
 from app.k8s_service import KubernetesService
 from app.k8s_tools import KubernetesTools
 from app.diagnostics import DiagnosticOrchestrator

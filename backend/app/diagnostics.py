@@ -6,6 +6,7 @@ from app.resource_analyzer import ResourceAnalyzer
 from app.diagnostic_summary import DiagnosticSummary
 from app.severity_engine import SeverityEngine
 from app.incident_classifier import IncidentClassifier
+from app.root_cause_analyzer import RootCauseAnalyzer
 
 
 class DiagnosticOrchestrator:
@@ -17,6 +18,7 @@ class DiagnosticOrchestrator:
         self.summary = DiagnosticSummary()
         self.severity_engine = SeverityEngine()
         self.incident_classifier = IncidentClassifier()
+        self.root_cause_analyzer = RootCauseAnalyzer()
 
     def diagnose_pod(self, pod_name: str):
 
@@ -35,6 +37,7 @@ class DiagnosticOrchestrator:
             "summary": None,
             "severity": None,
             "incident": None,
+            "root_cause_analysis": None,
         }
 
         # 1. Retrieve pod details
@@ -257,6 +260,28 @@ class DiagnosticOrchestrator:
 
             result["errors"].append({
                 "operation": "incident_classification",
+                "message": str(exc),
+            })
+
+        # 11. Root Cause Analysis
+        try:
+            result["root_cause_analysis"] = (
+                self.root_cause_analyzer.analyze(result)
+            )
+
+            logger.info(
+                "Root cause analysis completed for pod: %s",
+                pod_name,
+            )
+
+        except Exception as exc:
+            logger.exception(
+                "Root cause analysis failed for pod: %s",
+                pod_name,
+            )
+
+            result["errors"].append({
+                "operation": "root_cause_analysis",
                 "message": str(exc),
             })
 

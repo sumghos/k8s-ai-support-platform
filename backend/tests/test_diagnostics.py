@@ -130,10 +130,18 @@ def test_orchestrator_filters_events_and_preserves_schema():
     with patch.object(orchestrator.tools, "get_pod", side_effect=RuntimeError("not found")):
         early = orchestrator.diagnose_pod("missing-pod")
 
-    assert set(["summary", "severity", "incident", "analysis", "errors"]).issubset(early.keys())
+    assert set([
+        "summary",
+        "severity",
+        "incident",
+        "root_cause_analysis",
+        "analysis",
+        "errors",
+    ]).issubset(early.keys())
     assert early["summary"] is None
     assert early["severity"] is None
     assert early["incident"] is None
+    assert early["root_cause_analysis"] is None
 
     with patch.object(orchestrator.tools, "get_pod", return_value={"name": "target-pod", "status": "Running"}), \
          patch.object(orchestrator.tools, "diagnose_pod", return_value={"containers": []}), \
@@ -153,3 +161,56 @@ def test_orchestrator_filters_events_and_preserves_schema():
     assert full["events"][0]["object"] == "target-pod"
     assert full["incident"]["categories"] == ["HEALTHY"]
     assert full["severity"]["severity"] == "INFO"
+    assert full["root_cause_analysis"]["root_causes"][0]["cause"] == "ROOT_CAUSE_UNDETERMINED"
+
+
+def test_orchestrator_root_cause_analysis_integration_and_error_logging():
+    from unittest.mock import patch
+    from app.diagnostics import DiagnosticOrchestrator
+
+    with patch("app.k8s_service.config.load_kube_config"), \
+         patch("app.k8s_service.client.CoreV1Api"), \
+         patch("app.k8s_service.client.AppsV1Api"), \
+         patch("app.k8s_service.client.CustomObjectsApi"):
+        orchestrator = DiagnosticOrchestrator()
+
+    diagnosis = {
+        "pod": "oom-pod",
+        "phase": "Running",
+        "containers": [
+            {
+                "name": "backend",
+                "ready": False,
+                "restart_count": 6,
+                "state": "Waiting",
+                "reason": "CrashLoopBackOff",
+                "last_termination": {"reason": "OOMKilled", "exit_code": 137},
+            }
+        ],
+    }
+
+    with patch.object(orchestrator.tools, "get_pod", return_value={"name": "oom-pod", "status": "Running"}), \
+         patch.object(orchestrator.tools, "diagnose_pod", return_value=diagnosis), \
+         patch.object(orchestrator.tools, "get_pod_logs", return_value="oom"), \
+         patch.object(orchestrator.tools, "list_events", return_value=[]), \
+         patch.object(orchestrator.tools, "get_pod_metrics", return_value={"pod": "oom-pod", "containers": []}):
+        full = orchestrator.diagnose_pod("oom-pod")
+
+    causes = [c["cause"] for c in full["root_cause_analysis"]["root_causes"]]
+    assert causes == ["UNSUCCESSFUL_CONTAINER_TERMINATION", "MEMORY_EXHAUSTION"]
+
+    with patch.object(orchestrator.tools, "get_pod", return_value={"name": "err-pod", "status": "Running"}), \
+         patch.object(orchestrator.tools, "diagnose_pod", return_value={"containers": []}), \
+         patch.object(orchestrator.tools, "get_pod_logs", return_value="ok"), \
+         patch.object(orchestrator.tools, "list_events", return_value=[]), \
+         patch.object(orchestrator.tools, "get_pod_metrics", return_value={"pod": "err-pod", "containers": []}), \
+         patch.object(orchestrator.root_cause_analyzer, "analyze", side_effect=RuntimeError("rca boom")), \
+         patch("app.diagnostics.logger") as mock_logger:
+        errored = orchestrator.diagnose_pod("err-pod")
+
+    assert any(e["operation"] == "root_cause_analysis" for e in errored["errors"])
+    mock_logger.info.assert_any_call(
+        "Diagnosis completed for pod: %s | Errors: %d",
+        "err-pod",
+        1,
+    )

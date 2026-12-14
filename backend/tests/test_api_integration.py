@@ -71,3 +71,28 @@ def test_pod_metrics_api(mock_get_pod_metrics):
     assert response.status_code == 200
     assert response.json() == mock_get_pod_metrics.return_value
     mock_get_pod_metrics.assert_called_once_with("backend-pod")
+
+
+@patch("app.main.get_k8s_client")
+def test_legacy_get_pods_api(mock_get_k8s_client):
+    from types import SimpleNamespace
+
+    mock_v1 = mock_get_k8s_client.return_value
+    mock_v1.list_namespaced_pod.return_value = SimpleNamespace(
+        items=[
+            SimpleNamespace(
+                metadata=SimpleNamespace(name="backend-pod"),
+                status=SimpleNamespace(phase="Running"),
+            )
+        ]
+    )
+
+    response = client.get("/k8s/pods")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "pods": [{"name": "backend-pod", "status": "Running"}]
+    }
+    mock_v1.list_namespaced_pod.assert_called_once_with(
+        namespace="k8s-ai-platform"
+    )
