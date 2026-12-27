@@ -134,14 +134,18 @@ def test_orchestrator_filters_events_and_preserves_schema():
         "summary",
         "severity",
         "incident",
+        "incident_timeline",
         "root_cause_analysis",
+        "incident_assessment",
         "analysis",
         "errors",
     ]).issubset(early.keys())
     assert early["summary"] is None
     assert early["severity"] is None
     assert early["incident"] is None
+    assert early["incident_timeline"] is None
     assert early["root_cause_analysis"] is None
+    assert early["incident_assessment"] is None
 
     with patch.object(orchestrator.tools, "get_pod", return_value={"name": "target-pod", "status": "Running"}), \
          patch.object(orchestrator.tools, "diagnose_pod", return_value={"containers": []}), \
@@ -161,7 +165,10 @@ def test_orchestrator_filters_events_and_preserves_schema():
     assert full["events"][0]["object"] == "target-pod"
     assert full["incident"]["categories"] == ["HEALTHY"]
     assert full["severity"]["severity"] == "INFO"
+    assert full["incident_timeline"]["status"] == "BUILT"
     assert full["root_cause_analysis"]["root_causes"][0]["cause"] == "ROOT_CAUSE_UNDETERMINED"
+    assert full["incident_assessment"]["severity"] == "LOW"
+    assert full["incident_assessment"]["availability_status"] == "HEALTHY"
 
 
 def test_orchestrator_root_cause_analysis_integration_and_error_logging():
@@ -197,7 +204,10 @@ def test_orchestrator_root_cause_analysis_integration_and_error_logging():
         full = orchestrator.diagnose_pod("oom-pod")
 
     causes = [c["cause"] for c in full["root_cause_analysis"]["root_causes"]]
-    assert causes == ["UNSUCCESSFUL_CONTAINER_TERMINATION", "MEMORY_EXHAUSTION"]
+    assert causes == ["MEMORY_EXHAUSTION"]
+    assert full["incident_timeline"]["latest_termination"]["reason"] == "OOMKilled"
+    assert full["incident_assessment"]["severity"] == "CRITICAL"
+    assert full["incident_assessment"]["workload_impact"]["level"] == "SEVERE"
 
     with patch.object(orchestrator.tools, "get_pod", return_value={"name": "err-pod", "status": "Running"}), \
          patch.object(orchestrator.tools, "diagnose_pod", return_value={"containers": []}), \

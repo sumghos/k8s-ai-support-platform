@@ -96,3 +96,40 @@ def test_legacy_get_pods_api(mock_get_k8s_client):
     mock_v1.list_namespaced_pod.assert_called_once_with(
         namespace="k8s-ai-platform"
     )
+
+
+@patch("app.main.diagnostics.diagnose_pod")
+def test_impact_assessment_api(mock_diagnose):
+    mock_diagnose.return_value = {
+        "pod": "backend-pod",
+        "errors": [],
+        "incident_assessment": {
+            "status": "ASSESSED",
+            "pod": "backend-pod",
+            "severity": "HIGH",
+            "workload_impact": {"level": "SIGNIFICANT"},
+            "availability_status": "DEGRADED",
+            "availability_risks": [{"risk": "CRASH_LOOP_RISK", "level": "HIGH"}],
+            "recommendations": ["Inspect previous container logs (--previous)."],
+        },
+    }
+
+    response = client.get("/api/k8s/pods/backend-pod/impact-assessment")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["pod"] == "backend-pod"
+    assert body["incident_assessment"]["severity"] == "HIGH"
+    assert body["incident_assessment"]["availability_status"] == "DEGRADED"
+    mock_diagnose.assert_called_once_with("backend-pod")
+
+
+def test_swagger_docs_and_openapi_include_assessment_endpoints():
+    docs_response = client.get("/docs")
+    assert docs_response.status_code == 200
+
+    openapi_response = client.get("/openapi.json")
+    assert openapi_response.status_code == 200
+    paths = openapi_response.json()["paths"]
+    assert "/api/k8s/pods/{pod_name}/full-diagnosis" in paths
+    assert "/api/k8s/pods/{pod_name}/impact-assessment" in paths

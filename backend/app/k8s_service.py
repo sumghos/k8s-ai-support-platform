@@ -1,8 +1,18 @@
+from datetime import date, datetime
 from kubernetes import client, config
 from kubernetes.client.exceptions import ApiException
 
 
 NAMESPACE = "k8s-ai-platform"
+
+
+def _serialize_timestamp(value):
+    """Convert real datetime/string timestamps to ISO strings, ignoring mocks."""
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    if isinstance(value, str) and value and value != "None":
+        return value
+    return None
 
 
 class KubernetesService:
@@ -80,7 +90,23 @@ class KubernetesService:
                     if event.involved_object
                     else None
                 ),
-                "last_timestamp": str(event.last_timestamp),
+                "last_timestamp": (
+                    _serialize_timestamp(
+                        getattr(event, "last_timestamp", None)
+                    )
+                    or _serialize_timestamp(
+                        getattr(event, "event_time", None)
+                    )
+                    or _serialize_timestamp(
+                        getattr(event, "first_timestamp", None)
+                    )
+                ),
+                "first_timestamp": _serialize_timestamp(
+                    getattr(event, "first_timestamp", None)
+                ),
+                "event_time": _serialize_timestamp(
+                    getattr(event, "event_time", None)
+                ),
             }
             for event in events.items
         ]
@@ -135,6 +161,16 @@ class KubernetesService:
                 container_info["exit_code"] = (
                     container.state.terminated.exit_code
                 )
+                started_at = _serialize_timestamp(
+                    getattr(container.state.terminated, "started_at", None)
+                )
+                finished_at = _serialize_timestamp(
+                    getattr(container.state.terminated, "finished_at", None)
+                )
+                if started_at is not None:
+                    container_info["started_at"] = started_at
+                if finished_at is not None:
+                    container_info["finished_at"] = finished_at
 
                 diagnosis["issues"].append(
                     f"Container {container.name} terminated: "
@@ -143,6 +179,11 @@ class KubernetesService:
 
             elif container.state.running:
                 container_info["state"] = "Running"
+                started_at = _serialize_timestamp(
+                    getattr(container.state.running, "started_at", None)
+                )
+                if started_at is not None:
+                    container_info["started_at"] = started_at
 
             if container.restart_count > 0:
                 diagnosis["issues"].append(
@@ -157,10 +198,21 @@ class KubernetesService:
 
             last_state = getattr(container, "last_state", None)
             if last_state and getattr(last_state, "terminated", None):
-                container_info["last_termination"] = {
+                last_termination = {
                     "reason": last_state.terminated.reason,
                     "exit_code": last_state.terminated.exit_code,
                 }
+                started_at = _serialize_timestamp(
+                    getattr(last_state.terminated, "started_at", None)
+                )
+                finished_at = _serialize_timestamp(
+                    getattr(last_state.terminated, "finished_at", None)
+                )
+                if started_at is not None:
+                    last_termination["started_at"] = started_at
+                if finished_at is not None:
+                    last_termination["finished_at"] = finished_at
+                container_info["last_termination"] = last_termination
 
             diagnosis["containers"].append(container_info)
 

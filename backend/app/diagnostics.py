@@ -6,7 +6,9 @@ from app.resource_analyzer import ResourceAnalyzer
 from app.diagnostic_summary import DiagnosticSummary
 from app.severity_engine import SeverityEngine
 from app.incident_classifier import IncidentClassifier
+from app.incident_timeline import IncidentTimelineBuilder
 from app.root_cause_analyzer import RootCauseAnalyzer
+from app.incident_assessment import IncidentImpactAssessor
 
 
 class DiagnosticOrchestrator:
@@ -18,7 +20,9 @@ class DiagnosticOrchestrator:
         self.summary = DiagnosticSummary()
         self.severity_engine = SeverityEngine()
         self.incident_classifier = IncidentClassifier()
+        self.timeline_builder = IncidentTimelineBuilder()
         self.root_cause_analyzer = RootCauseAnalyzer()
+        self.incident_assessor = IncidentImpactAssessor()
 
     def diagnose_pod(self, pod_name: str):
 
@@ -37,7 +41,9 @@ class DiagnosticOrchestrator:
             "summary": None,
             "severity": None,
             "incident": None,
+            "incident_timeline": None,
             "root_cause_analysis": None,
+            "incident_assessment": None,
         }
 
         # 1. Retrieve pod details
@@ -263,7 +269,29 @@ class DiagnosticOrchestrator:
                 "message": str(exc),
             })
 
-        # 11. Root Cause Analysis
+        # 11. Build chronological incident timeline
+        try:
+            result["incident_timeline"] = (
+                self.timeline_builder.build(result)
+            )
+
+            logger.info(
+                "Incident timeline built for pod: %s",
+                pod_name,
+            )
+
+        except Exception as exc:
+            logger.exception(
+                "Incident timeline build failed for pod: %s",
+                pod_name,
+            )
+
+            result["errors"].append({
+                "operation": "incident_timeline",
+                "message": str(exc),
+            })
+
+        # 12. Root Cause Analysis
         try:
             result["root_cause_analysis"] = (
                 self.root_cause_analyzer.analyze(result)
@@ -282,6 +310,28 @@ class DiagnosticOrchestrator:
 
             result["errors"].append({
                 "operation": "root_cause_analysis",
+                "message": str(exc),
+            })
+
+        # 13. Incident Severity & Impact Assessment
+        try:
+            result["incident_assessment"] = (
+                self.incident_assessor.assess(result)
+            )
+
+            logger.info(
+                "Incident assessment completed for pod: %s",
+                pod_name,
+            )
+
+        except Exception as exc:
+            logger.exception(
+                "Incident assessment failed for pod: %s",
+                pod_name,
+            )
+
+            result["errors"].append({
+                "operation": "incident_assessment",
                 "message": str(exc),
             })
 

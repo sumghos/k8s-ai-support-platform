@@ -65,12 +65,20 @@ CPU > `500m`, memory > `512Mi`), a unified summary (`DiagnosticSummary`),
 severity classification (`SeverityEngine`: `INFO` to `CRITICAL`),
 incident categorization (`IncidentClassifier`: `POD_FAILURE`,
 `CONTAINER_RESTART`, `PROBE_FAILURE`, `RESOURCE_ISSUE`,
-`KUBERNETES_EVENT`, or `HEALTHY`), and root-cause correlation
+`KUBERNETES_EVENT`, or `HEALTHY`), a chronological incident timeline
+(`IncidentTimelineBuilder`: sorting pod events and container lifecycle
+timestamps, classifying events before/after the latest termination, and
+separating historical events from events relevant to the latest restart),
+and timeline-aware root-cause correlation
 (`RootCauseAnalyzer`: separating `observed_signals`,
-`confirmed_restart_triggers`, `underlying_root_causes`,
-`infrastructure_warnings`, and `investigation_required` while
-preserving `root_causes`). The LLM/chatbot layer is a future milestone,
-not a prerequisite for the current API.
+`historical_signals`, `confirmed_restart_triggers`,
+`underlying_root_causes`, `infrastructure_warnings`, and
+`investigation_required` while preserving `root_causes` and avoiding
+unproven root-cause claims), and incident severity & impact assessment
+(`IncidentImpactAssessor`: classifying `CRITICAL`/`HIGH`/`MEDIUM`/`LOW`
+severity, workload impact, availability risks, and prioritized
+recommendations). The LLM/chatbot layer is a future milestone, not a
+prerequisite for the current API.
 
 ## Repository structure
 
@@ -90,7 +98,9 @@ k8s-ai-support-platform/
 │   │   ├── diagnostics.py
 │   │   ├── diagnostic_rules.py
 │   │   ├── diagnostic_summary.py
+│   │   ├── incident_assessment.py
 │   │   ├── incident_classifier.py
+│   │   ├── incident_timeline.py
 │   │   ├── resource_analyzer.py
 │   │   ├── root_cause_analyzer.py
 │   │   ├── severity_engine.py
@@ -102,7 +112,9 @@ k8s-ai-support-platform/
 │   │   ├── test_api_integration.py
 │   │   ├── test_diagnostic_summary.py
 │   │   ├── test_diagnostics.py
+│   │   ├── test_incident_assessment.py
 │   │   ├── test_incident_classifier.py
+│   │   ├── test_incident_timeline.py
 │   │   ├── test_k8s_service.py
 │   │   ├── test_resource_analyzer.py
 │   │   ├── test_root_cause_analyzer.py
@@ -173,8 +185,18 @@ the code.
                                                                       analysis, unified
                                                                       summary, severity
                                                                       rating, incident
-                                                                      categories, and
-                                                                      root-cause analysis
+                                                                      categories,
+                                                                      chronological
+                                                                      incident timeline,
+                                                                      root-cause analysis,
+                                                                      and severity/impact
+                                                                      assessment
+
+  GET                     `/api/k8s/pods/{pod_name}/impact-assessment` Assess incident
+                                                                       severity, workload
+                                                                       impact, availability
+                                                                       risks, and
+                                                                       recommendations
 
   GET                     `/api/k8s/pods/{pod_name}/metrics`          Retrieve container
                                                                       CPU and memory usage
@@ -249,8 +271,9 @@ formatted as `timestamp | level | logger | message`).
     `backend/app/diagnostics.py` logs each diagnostic stage (`get_pod`,
     `diagnose_pod`, `get_pod_logs`, `list_events`, `rules.analyze`,
     `get_pod_metrics`, `resource_analysis`, `generate_summary`,
-    `severity_classification`, `incident_classification`, and
-    `root_cause_analysis`) plus any caught step errors.
+    `severity_classification`, `incident_classification`,
+    `incident_timeline`, `root_cause_analysis`, and
+    `incident_assessment`) plus any caught step errors.
 
 ## Run backend tests
 
@@ -258,7 +281,8 @@ The backend includes a `pytest` suite under `backend/tests/` covering
 basic API health routes, error handling, mocked integration routes,
 diagnostic rules, `KubernetesService` initialization/calls, resource
 analysis, diagnostic summaries, severity classification, incident
-categorization, and root-cause analysis:
+categorization, chronological incident timelines, root-cause analysis,
+and incident severity & impact assessment:
 
 ``` powershell
 cd backend
@@ -266,7 +290,7 @@ cd backend
 ```
 
 > If you created your virtual environment at `.venv`, run
-> `.\.venv\Scripts\python.exe -m pytest -v` instead. All 44 tests mock
+> `.\.venv\Scripts\python.exe -m pytest -v` instead. All 56 tests mock
 > Kubernetes API calls and can run without an active cluster.
 
 ## Build and load container images
@@ -365,6 +389,14 @@ This is the learning sequence, not a claim that every item is complete.
     (`backend/app/root_cause_analyzer.py` +
     `tests/test_root_cause_analyzer.py`, wired into
     `DiagnosticOrchestrator` in `diagnostics.py`)
+-   [x] Chronological incident timeline & historical event separation
+    (`backend/app/incident_timeline.py` +
+    `tests/test_incident_timeline.py`, lifecycle/event timestamps in
+    `k8s_service.py`, and conservative root-cause correlation)
+-   [x] Incident severity & impact assessment
+    (`backend/app/incident_assessment.py` +
+    `tests/test_incident_assessment.py`, wired into
+    `DiagnosticOrchestrator` and `/api/k8s/pods/{pod_name}/impact-assessment`)
 -   [ ] Verify pod listing, pod details, logs, deployments, events, and
     metrics end-to-end against a live cluster
 -   [ ] Verify combined diagnostic endpoint end-to-end against a live

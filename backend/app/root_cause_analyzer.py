@@ -1,6 +1,16 @@
 
+from app.incident_timeline import IncidentTimelineBuilder
+
+
 class RootCauseAnalyzer:
     """Correlate Kubernetes diagnostic evidence to identify likely root causes."""
+
+    _INSUFFICIENT_TERMINATION_REASONS = {
+        "",
+        "error",
+        "unknown",
+        "completed",
+    }
 
     PROBE_CAUSES = {
         "liveness": "LIVENESS_PROBE_FAILURE",
@@ -25,22 +35,30 @@ class RootCauseAnalyzer:
         ),
     }
 
+    def __init__(self):
+        self.timeline_builder = IncidentTimelineBuilder()
+
     def analyze(self, diagnostic_data: dict) -> dict:
         diagnosis = diagnostic_data.get("diagnosis") or {}
         analysis = diagnostic_data.get("analysis") or {}
         resource_analysis = diagnostic_data.get("resource_analysis") or {}
 
-        events = diagnostic_data.get("events") or []
         containers = diagnosis.get("containers") or []
         errors = diagnostic_data.get("errors") or []
+        timeline = (
+            diagnostic_data.get("incident_timeline")
+            or self.timeline_builder.build(diagnostic_data)
+        )
 
         observed_signals = []
+        historical_signals = []
         confirmed_restart_triggers = []
         underlying_root_causes = []
         infrastructure_warnings = []
         recommendations = []
 
         # 1. Container restart and termination evidence
+        oom_from_termination = False
         for container in containers:
             restart_count = container.get("restart_count", 0)
             termination = container.get("last_termination") or {}
@@ -48,6 +66,10 @@ class RootCauseAnalyzer:
             exit_code = termination.get("exit_code")
             if exit_code is None:
                 exit_code = container.get("exit_code")
+
+            termination_reason = termination.get("reason")
+            if termination_reason is None:
+                termination_reason = container.get("reason")
 
             if restart_count > 0:
                 observed_signals.append({
@@ -70,35 +92,49 @@ class RootCauseAnalyzer:
                     ),
                     "evidence": {
                         "exit_code": exit_code,
-                        "reason": termination.get("reason"),
+                        "reason": termination_reason,
                     },
                 })
 
-                underlying_root_causes.append({
-                    "cause": "UNSUCCESSFUL_CONTAINER_TERMINATION",
-                    "confidence": "MEDIUM",
-                    "evidence": [
-                        f"Exit code: {exit_code}",
-                        f"Termination reason: "
-                        f"{termination.get('reason') or 'Unknown'}",
-                    ],
-                    "investigation_required": True,
-                })
+                reason_normalized = (termination_reason or "").strip().lower()
+                if reason_normalized == "oomkilled":
+                    oom_from_termination = True
+                elif reason_normalized not in self._INSUFFICIENT_TERMINATION_REASONS:
+                    underlying_root_causes.append({
+                        "cause": "UNSUCCESSFUL_CONTAINER_TERMINATION",
+                        "confidence": "MEDIUM",
+                        "evidence": [
+                            f"Exit code: {exit_code}",
+                            f"Termination reason: {termination_reason}",
+                        ],
+                        "investigation_required": True,
+                    })
 
                 recommendations.append(
                     "Inspect previous container logs and termination details "
                     "to identify why the process exited."
                 )
 
-        # 2. Analyze Kubernetes events
+        # 2. Analyze timeline-classified Kubernetes events
         probe_evidence = {}
         restart_triggers = []
         infrastructure_events = []
 
-        for event in events:
+        latest_termination = timeline.get("latest_termination") or {}
+        latest_term_ts = latest_termination.get("finished_at")
+
+        timeline_events = [
+            entry
+            for entry in timeline.get("timeline", [])
+            if entry.get("source") == "kubernetes_event"
+        ]
+
+        for event in timeline_events:
             message = (event.get("message") or "").strip()
             reason = (event.get("reason") or "").strip()
             event_type = (event.get("type") or "").strip()
+            relevance = event.get("relevance", "unverified")
+            relation = event.get("relation_to_latest_termination", "unknown")
 
             lowered = message.lower()
             reason_lower = reason.lower()
@@ -106,12 +142,10 @@ class RootCauseAnalyzer:
             event_evidence = {
                 "reason": reason,
                 "message": message,
-                "timestamp": (
-                    event.get("last_timestamp")
-                    or event.get("event_time")
-                    or event.get("first_timestamp")
-                ),
-                "object": event.get("object") or event.get("involved_object"),
+                "timestamp": event.get("timestamp"),
+                "object": event.get("object"),
+                "relation_to_latest_termination": relation,
+                "relevance": relevance,
             }
 
             # Infrastructure warnings
@@ -124,6 +158,15 @@ class RootCauseAnalyzer:
                 infrastructure_events.append(event_evidence)
                 continue
 
+            is_relevant_to_latest = (
+                relevance in ("relevant_to_latest_restart", "current")
+                or (
+                    latest_term_ts is None
+                    and event.get("timestamp") is None
+                    and relevance == "unverified"
+                )
+            )
+
             # Probe failures
             is_probe_failure = "probe" in lowered and any(
                 term in lowered
@@ -131,14 +174,23 @@ class RootCauseAnalyzer:
             )
             if is_probe_failure:
                 probe_type = self._classify_probe(lowered)
+                if relevance == "historical":
+                    historical_signals.append({
+                        "type": probe_type,
+                        "message": message,
+                        "relevance": relevance,
+                        "relation_to_latest_termination": relation,
+                        "evidence": event_evidence,
+                    })
+                else:
+                    probe_evidence.setdefault(probe_type, []).append(
+                        event_evidence
+                    )
 
-                probe_evidence.setdefault(probe_type, []).append(
-                    event_evidence
-                )
-
-            # Explicit Kubernetes restart evidence
+            # Explicit Kubernetes restart evidence (only when relevant to latest restart)
             if (
-                reason_lower == "killing"
+                is_relevant_to_latest
+                and reason_lower == "killing"
                 and "probe" in lowered
                 and "will be restarted" in lowered
             ):
@@ -149,13 +201,17 @@ class RootCauseAnalyzer:
                 })
 
             # General Kubernetes warnings
-            if event_type.lower() == "warning" and not is_probe_failure:
+            if (
+                event_type.lower() == "warning"
+                and not is_probe_failure
+                and relevance != "historical"
+            ):
                 infrastructure_events.append(event_evidence)
 
         # 3. Confirmed restart triggers
         confirmed_restart_triggers.extend(restart_triggers)
 
-        # 4. Probe recommendations and findings
+        # 4. Probe recommendations and findings (for non-historical probe events)
         for probe_type, evidence in probe_evidence.items():
             observed_signals.append({
                 "type": probe_type,
@@ -169,6 +225,7 @@ class RootCauseAnalyzer:
             )
 
         # 5. Diagnostic OOM findings
+        oom_evidence = []
         for finding in analysis.get("findings") or []:
             code = finding.get("code")
             issue = finding.get("issue")
@@ -176,20 +233,24 @@ class RootCauseAnalyzer:
             if code in ("CONTAINER_OOM_KILLED", "OOM_KILLED") or (
                 issue == "OOM_KILLED"
             ):
-                underlying_root_causes.append({
-                    "cause": "MEMORY_EXHAUSTION",
-                    "confidence": "HIGH",
-                    "evidence": [
-                        finding.get("message")
-                        or code
-                        or issue
-                    ],
-                    "investigation_required": True,
-                })
-
-                recommendations.append(
-                    "Review container memory limits and application memory usage."
+                oom_evidence.append(
+                    finding.get("message") or code or issue
                 )
+
+        if oom_evidence or oom_from_termination:
+            if not oom_evidence:
+                oom_evidence.append("Container terminated with reason OOMKilled.")
+
+            underlying_root_causes.append({
+                "cause": "MEMORY_EXHAUSTION",
+                "confidence": "HIGH",
+                "evidence": list(dict.fromkeys(oom_evidence)),
+                "investigation_required": True,
+            })
+
+            recommendations.append(
+                "Review container memory limits and application memory usage."
+            )
 
         # 6. Resource analysis evidence
         for finding in resource_analysis.get("findings") or []:
@@ -248,6 +309,7 @@ class RootCauseAnalyzer:
         return {
             "status": "ANALYZED",
             "observed_signals": observed_signals,
+            "historical_signals": historical_signals,
             "confirmed_restart_triggers": confirmed_restart_triggers,
             "underlying_root_causes": underlying_root_causes,
             "infrastructure_warnings": infrastructure_warnings,

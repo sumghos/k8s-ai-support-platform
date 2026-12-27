@@ -137,6 +137,26 @@ def full_diagnosis(pod_name: str):
             detail="Failed to generate pod diagnosis",
         ) from exc
 
+
+@app.get("/api/k8s/pods/{pod_name}/impact-assessment")
+def impact_assessment(pod_name: str):
+    try:
+        diagnosis = diagnostics.diagnose_pod(pod_name)
+        return {
+            "pod": pod_name,
+            "incident_assessment": diagnosis.get("incident_assessment"),
+            "errors": diagnosis.get("errors", []),
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to assess pod incident impact",
+        ) from exc
+
 @app.middleware("http")
 async def log_requests(request, call_next):
     start_time = time.time()

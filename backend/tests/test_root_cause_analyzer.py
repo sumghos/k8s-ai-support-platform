@@ -26,17 +26,43 @@ def test_container_crash_root_cause():
     assert signal_types == ["CONTAINER_RESTARTS", "NONZERO_EXIT"]
 
     finding = result["underlying_root_causes"][0]
-    assert finding == {
-        "cause": "UNSUCCESSFUL_CONTAINER_TERMINATION",
-        "confidence": "MEDIUM",
-        "evidence": ["Exit code: 1", "Termination reason: Unknown"],
-        "investigation_required": True,
-    }
+    assert finding["cause"] == "ROOT_CAUSE_UNDETERMINED"
+    assert finding["investigation_required"] is True
     assert result["root_causes"] == result["underlying_root_causes"]
     assert (
         "Inspect previous container logs and termination details to identify why the process exited."
         in result["recommendations"]
     )
+
+
+def test_specific_termination_reason_identifies_root_cause():
+    analyzer = RootCauseAnalyzer()
+
+    data = {
+        "diagnosis": {
+            "containers": [
+                {
+                    "name": "backend",
+                    "restart_count": 3,
+                    "last_termination": {
+                        "reason": "StartError",
+                        "exit_code": 128,
+                    },
+                }
+            ]
+        }
+    }
+
+    result = analyzer.analyze(data)
+
+    assert result["underlying_root_causes"] == [
+        {
+            "cause": "UNSUCCESSFUL_CONTAINER_TERMINATION",
+            "confidence": "MEDIUM",
+            "evidence": ["Exit code: 128", "Termination reason: StartError"],
+            "investigation_required": True,
+        }
+    ]
 
 
 def test_health_probe_failure_root_cause():
@@ -263,12 +289,9 @@ def test_multiple_root_causes_and_deduplicated_recommendations():
     result = analyzer.analyze(data)
 
     causes = [item["cause"] for item in result["root_causes"]]
-    assert causes == [
-        "UNSUCCESSFUL_CONTAINER_TERMINATION",
-        "UNSUCCESSFUL_CONTAINER_TERMINATION",
-        "MEMORY_EXHAUSTION",
-    ]
-    assert result["root_cause_count"] == 3
+    assert causes == ["MEMORY_EXHAUSTION"]
+    assert result["root_cause_count"] == 1
+    assert any(s["type"] == "NONZERO_EXIT" for s in result["observed_signals"])
     assert any(s["type"] == "LIVENESS_PROBE_FAILURE" for s in result["observed_signals"])
     assert len(result["recommendations"]) == 3
 
@@ -309,7 +332,5 @@ def test_crash_from_last_termination_and_rules_oom_code():
     result = analyzer.analyze(data)
 
     causes = [item["cause"] for item in result["root_causes"]]
-    assert causes == ["UNSUCCESSFUL_CONTAINER_TERMINATION", "MEMORY_EXHAUSTION"]
-    assert "Exit code: 137" in result["root_causes"][0]["evidence"]
-    assert "Termination reason: OOMKilled" in result["root_causes"][0]["evidence"]
-    assert any("out-of-memory" in item for item in result["root_causes"][1]["evidence"])
+    assert causes == ["MEMORY_EXHAUSTION"]
+    assert any("out-of-memory" in item for item in result["root_causes"][0]["evidence"])
