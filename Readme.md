@@ -57,11 +57,20 @@ Kubernetes Service
 Minikube / Kubernetes API
 ```
 
-The current diagnostic workflow is intended to gather pod details,
-container health information, logs, and namespace events. A rules engine
-can then convert those observations into structured findings and
-recommended next steps. The LLM/chatbot layer is a future milestone, not
-a prerequisite for the current API.
+The current diagnostic workflow gathers pod details, container health
+information, logs, pod-filtered namespace events, and container
+CPU/memory metrics. It then runs rule-based health checks
+(`DiagnosticRules`), resource threshold analysis (`ResourceAnalyzer`:
+CPU > `500m`, memory > `512Mi`), a unified summary (`DiagnosticSummary`),
+severity classification (`SeverityEngine`: `INFO` to `CRITICAL`),
+incident categorization (`IncidentClassifier`: `POD_FAILURE`,
+`CONTAINER_RESTART`, `PROBE_FAILURE`, `RESOURCE_ISSUE`,
+`KUBERNETES_EVENT`, or `HEALTHY`), and root-cause correlation
+(`RootCauseAnalyzer`: separating `observed_signals`,
+`confirmed_restart_triggers`, `underlying_root_causes`,
+`infrastructure_warnings`, and `investigation_required` while
+preserving `root_causes`). The LLM/chatbot layer is a future milestone,
+not a prerequisite for the current API.
 
 ## Repository structure
 
@@ -80,14 +89,24 @@ k8s-ai-support-platform/
 │   │   ├── k8s_tools.py
 │   │   ├── diagnostics.py
 │   │   ├── diagnostic_rules.py
+│   │   ├── diagnostic_summary.py
+│   │   ├── incident_classifier.py
+│   │   ├── resource_analyzer.py
+│   │   ├── root_cause_analyzer.py
+│   │   ├── severity_engine.py
 │   │   └── logger.py
 │   ├── tests/
 │   │   ├── __init__.py
 │   │   ├── test_api.py
 │   │   ├── test_api_errors.py
 │   │   ├── test_api_integration.py
+│   │   ├── test_diagnostic_summary.py
 │   │   ├── test_diagnostics.py
-│   │   └── test_k8s_service.py
+│   │   ├── test_incident_classifier.py
+│   │   ├── test_k8s_service.py
+│   │   ├── test_resource_analyzer.py
+│   │   ├── test_root_cause_analyzer.py
+│   │   └── test_severity_engine.py
 │   ├── requirements.txt
 │   ├── Dockerfile
 │   └── .dockerignore
@@ -149,9 +168,13 @@ the code.
 
   GET                     `/api/k8s/pods/{pod_name}/full-diagnosis`   Combine pod details,
                                                                       diagnosis, logs,
-                                                                      events, and
-                                                                      rule-based
-                                                                      findings
+                                                                      events, rule-based
+                                                                      findings, resource
+                                                                      analysis, unified
+                                                                      summary, severity
+                                                                      rating, incident
+                                                                      categories, and
+                                                                      root-cause analysis
 
   GET                     `/api/k8s/pods/{pod_name}/metrics`          Retrieve container
                                                                       CPU and memory usage
@@ -160,7 +183,9 @@ the code.
 
 The namespace used in the current examples is `k8s-ai-platform`. Verify
 that `NAMESPACE` in the backend matches your Kubernetes namespace.
-For `/api/k8s/pods/{pod_name}/metrics` against Minikube, ensure the
+`backend/app/main.py` also retains the legacy `GET /k8s/pods` route
+(via `app/k8s_client.py`), while `/api/k8s/pods` is the primary service-backed
+endpoint. For `/api/k8s/pods/{pod_name}/metrics` against Minikube, ensure the
 `metrics-server` addon is enabled (`minikube addons enable metrics-server`).
 
 ## Prerequisites
@@ -222,14 +247,18 @@ formatted as `timestamp | level | logger | message`).
     unhandled request exceptions.
 -   **Diagnostic workflow logging:** `DiagnosticOrchestrator` in
     `backend/app/diagnostics.py` logs each diagnostic stage (`get_pod`,
-    `diagnose_pod`, `get_pod_logs`, `list_events`, and `rules.analyze`)
-    plus any caught step errors.
+    `diagnose_pod`, `get_pod_logs`, `list_events`, `rules.analyze`,
+    `get_pod_metrics`, `resource_analysis`, `generate_summary`,
+    `severity_classification`, `incident_classification`, and
+    `root_cause_analysis`) plus any caught step errors.
 
 ## Run backend tests
 
 The backend includes a `pytest` suite under `backend/tests/` covering
 basic API health routes, error handling, mocked integration routes,
-diagnostic rules, and `KubernetesService` initialization/calls:
+diagnostic rules, `KubernetesService` initialization/calls, resource
+analysis, diagnostic summaries, severity classification, incident
+categorization, and root-cause analysis:
 
 ``` powershell
 cd backend
@@ -237,7 +266,7 @@ cd backend
 ```
 
 > If you created your virtual environment at `.venv`, run
-> `.\.venv\Scripts\python.exe -m pytest -v` instead. All 17 tests mock
+> `.\.venv\Scripts\python.exe -m pytest -v` instead. All 44 tests mock
 > Kubernetes API calls and can run without an active cluster.
 
 ## Build and load container images
@@ -325,10 +354,21 @@ This is the learning sequence, not a claim that every item is complete.
     `diagnostics.py`)
 -   [x] Pod CPU/memory metrics endpoint
     (`/api/k8s/pods/{pod_name}/metrics` via `CustomObjectsApi`)
+-   [x] Resource threshold analysis (`backend/app/resource_analyzer.py` +
+    `tests/test_resource_analyzer.py`)
+-   [x] Unified diagnostic summary and severity classification
+    (`diagnostic_summary.py`, `severity_engine.py`, and unit tests)
+-   [x] Incident category classification
+    (`backend/app/incident_classifier.py` +
+    `tests/test_incident_classifier.py`)
+-   [x] Root-cause correlation engine
+    (`backend/app/root_cause_analyzer.py` +
+    `tests/test_root_cause_analyzer.py`, wired into
+    `DiagnosticOrchestrator` in `diagnostics.py`)
 -   [ ] Verify pod listing, pod details, logs, deployments, events, and
     metrics end-to-end against a live cluster
--   [ ] Verify combined diagnostic endpoint end-to-end (and align
-    `DiagnosticRules` input fields with `k8s_service` outputs)
+-   [ ] Verify combined diagnostic endpoint end-to-end against a live
+    cluster
 -   [ ] Complete previous-container log retrieval (expose
     API/orchestrator wiring for `get_previous_pod_logs`) and deeper
     failure diagnostics
